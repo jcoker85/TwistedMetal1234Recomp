@@ -54,18 +54,13 @@ expected = "2c e8 63 8c"
 replace = "1e 00 03 34"
 when = { rate = "30" }
 
-# libetc VSync(0) waits for the next VBlank in a busy loop bounded by an
-# iteration count (`ori $a1, $zr, 1`, shifted left 15 by the wait helper). With
-# the emulated CPU charged a quarter of its cost the loop spins four times as
-# fast, the bound expires before the VBlank arrives, and the game loop drifts
-# out of phase with the display until a buffer is cleared just before it is
-# shown (a blank frame). Raising the bound eightfold keeps the wait real.
-[[patch]]
-feature = "fps_mode"
-target = "main_exe"
-address = 0x8015F0A4
-expected = "01 00 05 34"
-replace = "08 00 05 34"
+# libetc VSync(0) busy-wait iteration bound (0x8015F0A4 `ori $a1, $zr, 1`,
+# shifted left 15 by 0x8015F13C) is raised eightfold in the `tm1.framerate`
+# native plugin hook at delay slot 0x8015F0AC (mods/src/tm1_framerate.c), and
+# VSync wait enter/exit hooks (0x8015F13C / 0x8015F1C8) temporarily drop the
+# guest_cycle_scale gate rather than patching guest RAM, so VSync (0x8015EFF4)
+# stays native and boot/FMVs/menus/waits do not burn 4x CPU or fall back to
+# the interpreter.
 
 # The loop's rate helper rounds the time since the last frame to whole
 # refreshes and returns rate / refreshes. For zero refreshes it divided by

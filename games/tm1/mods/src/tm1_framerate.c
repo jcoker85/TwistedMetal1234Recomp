@@ -186,10 +186,50 @@ static int frame_logic_filter(struct CPUState* cpu, uint32_t address) {
     return 0;
 }
 
+/* --- VSync(0) wait bound & cycle-scale gate -------------------------------
+ * libetc VSync(0) waits for the next VBlank in a busy loop bounded by an
+ * iteration count (`ori $a1, $zr, 1` at 0x8015F0A4, shifted left 15 by the
+ * wait helper at 0x8015F13C). With guest_cycle_scale = 4 the loop spins four
+ * times as fast, the bound expires before the VBlank arrives, and the game
+ * drifts out of phase with the display until a buffer is cleared just before
+ * it is shown.
+ *
+ * Raising $a1 eightfold in the `jal 0x8015F13C` delay slot (0x8015F0AC,
+ * `addiu $a0, $a0, 1`) instead of patching 0x8015F0A4 in RAM keeps VSync
+ * (0x8015EFF4) clean for native execution. In addition, game.toml sets
+ * guest_cycle_scale_gated = true and gates on active 3D gameplay
+ * (0x8018EFD8 == 11); opening the mod gate at activation and dropping it
+ * inside the VSync wait helper (0x8015F13C -> 0x8015F1C8) keeps busy-waits at
+ * 1x clock so state 11 and FMVs/menus stay smooth at 60 Hz with 0 underruns. */
+static void tm1_framerate_activate(void) {
+    psx_mod_set_guest_cycle_scale_gate(1);
+}
+
+static void vsync_wait_bound(struct CPUState* cpu, uint32_t address) {
+    (void)address;
+    cpu->gpr[REG_A1] = 8u;
+}
+
+static void vsync_wait_enter(struct CPUState* cpu, uint32_t address) {
+    (void)cpu;
+    (void)address;
+    psx_mod_set_guest_cycle_scale_gate(0);
+}
+
+static void vsync_wait_exit(struct CPUState* cpu, uint32_t address) {
+    (void)cpu;
+    (void)address;
+    psx_mod_set_guest_cycle_scale_gate(1);
+}
+
 PSX_MOD_CONSTRUCTOR(tm1_register_framerate_plugin) {
+    (void)psx_mod_register_activation_plugin("tm1.framerate", tm1_framerate_activate);
     (void)psx_mod_register_function_filter_plugin("tm1.framerate", 0x80132658u, frame_logic_filter);
     (void)psx_mod_register_function_filter_plugin("tm1.framerate", 0x801374F4u, frame_logic_filter);
     (void)psx_mod_register_function_filter_plugin("tm1.framerate", 0x80136AF8u, frame_logic_filter);
+    (void)psx_mod_register_instruction_plugin("tm1.framerate", 0x8015F0ACu, 0x24840001u, vsync_wait_bound);
+    (void)psx_mod_register_instruction_plugin("tm1.framerate", 0x8015F13Cu, 0x27BDFFE0u, vsync_wait_enter);
+    (void)psx_mod_register_instruction_plugin("tm1.framerate", 0x8015F1C8u, 0x8FBF0018u, vsync_wait_exit);
     (void)psx_mod_register_instruction_plugin("tm1.framerate", 0x8015395Cu, 0x00860018u, lerp_entered);
     (void)psx_mod_register_instruction_plugin("tm1.framerate", 0x80153994u, 0x00431023u, lerp_result);
     (void)psx_mod_register_instruction_plugin("tm1.framerate", 0x80153884u, 0x27BDFFE0u, lerp_entered);
