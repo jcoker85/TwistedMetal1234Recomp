@@ -35,8 +35,9 @@ seeds = "seeds/ghidra_funcs.txt"
 out_dir = "generated"
 strict = true
 # Instructions the tm1.framerate plugin hooks (mods/src/tm1_framerate.c): the
-# steps applied to a car's speed each frame. Changing this list needs a
-# regenerate (tools/generate.sh).
+# steps applied to a car's speed each frame, the VSync(0) wait bound, and the
+# VSync wait enter/exit gate toggles. Changing this list needs a regenerate
+# (tools/generate.sh).
 mod_instruction_sites = [
     "0x801132CC",
     "0x801132B4",
@@ -65,6 +66,9 @@ mod_instruction_sites = [
     "0x80112CEC",
     "0x80112DB8",
     "0x80112D8C",
+    "0x8015F0AC",
+    "0x8015F13C",
+    "0x8015F1C8",
 ]
 # Functions the plugin may skip: logic that counts frames instead of time.
 mod_function_entry_funcs = ["0x80132658", "0x801374F4", "0x80136AF8"]
@@ -87,6 +91,13 @@ frame_generation_allowed = false
 # Widescreen is the launcher's Settings -> Aspect ratio choice (4:3, 16:9 or
 # 21:9); these keys are inert at 4:3.
 [widescreen]
+# The car-select menus (states 7 and 8) project 3D vehicles over a 4:3
+# background, so GTE-activity detection alone widens them and lets scrolled
+# cars accumulate in the un-cleared black side margins. Restrict widescreen to
+# active 3D gameplay (state 11 = 0xB); gte_game_mode stays enabled to suppress
+# the 2D-only-scene classifier.
+gameplay_state_addr = "0x8018EFD8"
+gameplay_state_values = ["0xB"]
 gte_game_mode = true
 # HUD primitives are built in a static packet buffer past the EXE image
 # (census: 0x19F000..0x1A2000), while world polygons come from a pool at
@@ -94,15 +105,17 @@ gte_game_mode = true
 nw_left_hud_packet_lo = "0x00190000"
 nw_left_hud_packet_hi = "0x001B0000"
 
-# Inert unless the tm1.framerate mod is active: a faster frame needs more game
-# code per refresh than PS1 timing allows, so the emulated CPU is charged a
-# quarter of its cycle cost. The gate reads the main-loop instruction the mod
-# patches (0x800FFA58): it matches `ori $v1, $zr, <cap>` and not the stock load.
+# Inert unless the tm1.framerate mod is active (guest_cycle_scale_gated) and
+# the game is in active 3D gameplay (0x8018EFD8 == 11). Boot, CD loading, FMVs,
+# and menus run at 1x PS1 clock so host pacing and audio stay locked at 60 Hz;
+# inside state 11, tm1_framerate drops the mod gate while spinning inside the
+# VSync wait helper (0x8015F13C) so waiting for VBlank does not burn 4x CPU.
 [timing]
 guest_cycle_scale = 4
 guest_cycle_scale_gate = [
-  { addr = 0x800FFA58, mask = 0xFFFFFF00, value = 0x34030000 },
+  { addr = 0x8018EFD8, value = 11 },
 ]
+guest_cycle_scale_gated = true
 
 [controller]
 default_mode = "digital"
